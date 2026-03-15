@@ -28,14 +28,14 @@ jobs:
         ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
 
     - name: Build Docker image
-      run: docker build -t devops-cicd .
+      run: docker build -t devops-cicd-app .
 
     - name: Tag image
       run: |
         docker tag devops-cicd:latest \
-        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/devops-cicd:latest
+        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/asad/devops-cicd-app:latest
 
     - name: Push to ECR
       run: |
         docker push \
-        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/devops-cicd:latest
+        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/asad/devops-cicd-app:latest
