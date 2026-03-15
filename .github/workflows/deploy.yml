@@ -19,23 +19,24 @@ jobs:
       with:
         aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
         aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: us-east-1
+        aws-region: ${{ secrets.AWS_REGION }}
 
     - name: Login to ECR
       run: |
-        aws ecr get-login-password \
+        aws ecr get-login-password --region $AWS_REGION \
         | docker login --username AWS --password-stdin \
-        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com
 
     - name: Build Docker image
-      run: docker build -t devops-cicd-app .
+      run: |
+        docker build -t devops-cicd .
 
-    - name: Tag image
+    - name: Tag Docker image
       run: |
         docker tag devops-cicd:latest \
-        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/asad/devops-cicd-app:latest
+        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/asad/devops-cicd-app:latest
 
-    - name: Push to ECR
+    - name: Push image to ECR
       run: |
         docker push \
-        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/asad/devops-cicd-app:latest
+        ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/asad/devops-cicd-app:latest
