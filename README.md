@@ -1,11 +1,11 @@
-# 🚀 AWS CI/CD DevOps Pipeline
+ AWS CI/CD DevOps Pipeline
 
 This project demonstrates a **complete CI/CD pipeline** using GitHub Actions, Docker, Terraform, and AWS.
 The pipeline automatically builds a Docker image, pushes it to AWS ECR, and deploys it to an EC2 instance created using Terraform.
 
 ---
 
-# 🏗 Architecture
+Architecture
 
 ```
 Developer Push Code
@@ -31,7 +31,7 @@ Docker Container Running Application
 
 ---
 
-# ⚙️ Technologies Used
+Technologies Used
 
 * GitHub Actions (CI/CD)
 * Docker
@@ -42,7 +42,7 @@ Docker Container Running Application
 
 ---
 
-# 📂 Project Structure
+ Project Structure
 
 ```
 aws-cicd/
@@ -65,7 +65,7 @@ aws-cicd/
 
 ---
 
-# 🐳 Docker
+ Docker
 
 The application is containerized using Docker.
 
@@ -83,7 +83,7 @@ docker run -p 3000:3000 devops-cicd
 
 ---
 
-# ☁️ Terraform Infrastructure
+ Terraform Infrastructure
 
 Terraform automatically provisions AWS infrastructure.
 
@@ -107,7 +107,7 @@ Terraform will output the EC2 public IP.
 
 ---
 
-# 🔄 CI/CD Pipeline
+ CI/CD Pipeline
 
 The CI/CD pipeline is implemented using GitHub Actions.
 
@@ -131,7 +131,7 @@ Docker Container Restart
 
 ---
 
-# 🔐 GitHub Secrets
+ GitHub Secrets
 
 The following secrets must be configured in the repository:
 
@@ -146,7 +146,7 @@ EC2_SSH_KEY
 
 ---
 
-# 🚀 Deployment
+ Deployment
 
 After pushing code to the **main branch**, the pipeline automatically:
 
@@ -158,7 +158,7 @@ After pushing code to the **main branch**, the pipeline automatically:
 
 ---
 
-# 🌐 Application Access
+ Application Access
 
 After deployment, the application can be accessed using the EC2 public IP.
 
@@ -170,7 +170,7 @@ http://EC2_PUBLIC_IP
 
 ---
 
-# 📈 Future Improvements
+ Future Improvements
 
 Possible enhancements for this project:
 
@@ -181,13 +181,13 @@ Possible enhancements for this project:
 
 ---
 
-# 👨‍💻 Author
+Author
 
-Asad Khan
+Muhammad Asad Khan
 DevOps Engineer
 
 ---
 
-# ⭐ If you like this project
+ If you like this project
 
 Give it a star on GitHub!
