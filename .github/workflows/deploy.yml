@@ -145,7 +145,7 @@ jobs:
           test -n "$INSTANCE_ID"
           test -n "$IMAGE_URI"
 
-          COMMANDS=$(jq -n --arg image "$IMAGE_URI" --arg region "$AWS_REGION" '[
+          COMMANDS=$(jq -n --arg image "$IMAGE_URI" --arg region "$AWS_REGION" '{commands: [
             "set -euo pipefail",
             "IMAGE_URI=" + ($image | @sh),
             "AWS_REGION=" + ($region | @sh),
@@ -158,7 +158,7 @@ jobs:
             "HEALTHY=0; for i in $(seq 1 24); do if curl --fail --silent http://127.0.0.1/health >/dev/null; then HEALTHY=1; break; fi; sleep 5; done",
             "if [ \"$HEALTHY\" -ne 1 ]; then docker logs --tail 100 devops-app || true; docker rm -f devops-app || true; if [ -n \"$PREVIOUS_IMAGE\" ]; then docker run -d --restart unless-stopped --name devops-app -p 80:3000 \"$PREVIOUS_IMAGE\"; fi; exit 1; fi",
             "echo \"Deployment healthy: $IMAGE_URI\""
-          ]')
+          ]}')
           COMMAND_ID=$(aws ssm send-command             --instance-ids "$INSTANCE_ID"             --document-name AWS-RunShellScript             --comment "Deploy aws-cicd commit $GITHUB_SHA"             --parameters "$COMMANDS"             --query 'Command.CommandId'             --output text)
 
           echo "SSM command: $COMMAND_ID"
