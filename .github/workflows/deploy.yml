@@ -144,6 +144,7 @@ jobs:
           set -euo pipefail
           test -n "$INSTANCE_ID"
           test -n "$IMAGE_URI"
+          test -n "$AWS_REGION"
 
           COMMANDS=$(jq -n --arg image "$IMAGE_URI" --arg region "$AWS_REGION" '{commands: [
             "set -euo pipefail",
