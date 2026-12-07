@@ -16,7 +16,6 @@ concurrency:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
-  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
   ECR_REPOSITORY: asad/devops-cicd-app
 
 jobs:
@@ -56,10 +55,32 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
+  terraform-check:
+    name: Validate Terraform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Check formatting
+        working-directory: terraform
+        run: terraform fmt -check -recursive
+
+      - name: Initialize without backend
+        working-directory: terraform
+        run: terraform init -backend=false
+
+      - name: Validate configuration
+        working-directory: terraform
+        run: terraform validate
+
   build-and-publish:
     name: Build, scan and publish image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, filesystem-scan]
+    needs: [test, filesystem-scan, terraform-check]
     runs-on: ubuntu-latest
     permissions:
       contents: read
