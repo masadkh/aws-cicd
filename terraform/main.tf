@@ -183,8 +183,6 @@ resource "aws_iam_openid_connect_provider" "github" {
 
   client_id_list = ["sts.amazonaws.com"]
 
-  # GitHub's OIDC provider thumbprint is maintained by AWS for this provider.
-  thumbprint_list = ["6938fd4d98bab03faedadb3c7e5e5f4f3f2f5e7e"]
 }
 
 resource "aws_iam_role" "github_actions" {
