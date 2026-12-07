@@ -1,58 +1,155 @@
-name: CI/CD Pipeline
+name: CI, Security Scan and Deploy
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-cicd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+  ECR_REPOSITORY: asad/devops-cicd-app
 
 jobs:
-  build:
+  test:
+    name: Test application
     runs-on: ubuntu-latest
-
     steps:
-
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure AWS credentials
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Run unit tests
+        working-directory: app
+        run: npm test
+
+  filesystem-scan:
+    name: Scan repository with Trivy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan filesystem
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+
+  build-and-publish:
+    name: Build, scan and publish image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, filesystem-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials using OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to ECR
-        run: |
-          aws ecr get-login-password --region $AWS_REGION \
-          | docker login --username AWS --password-stdin \
-          ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build Docker image
-        run: docker build -t devops-cicd .
+      - name: Build image
+        run: docker build --pull -t "${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${GITHUB_SHA}" .
 
-      - name: Tag Docker image
-        run: |
-          docker tag devops-cicd:latest \
-          ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/asad/devops-cicd-app:latest
-
-      - name: Push image to ECR
-        run: |
-          docker push \
-          ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/asad/devops-cicd-app:latest
-
-      - name: Deploy to EC2
-        uses: appleboy/ssh-action@v1
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ec2-user
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-             aws ecr get-login-password --region ${{ secrets.AWS_REGION }} \
-             | docker login --username AWS --password-stdin \
-             ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com
+          image-ref: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
 
+      - name: Push immutable image
+        id: image
+        run: |
+          IMAGE="${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${GITHUB_SHA}"
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
-             docker pull ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/asad/devops-cicd-app:latest
+  deploy:
+    name: Deploy through AWS Systems Manager
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
-             docker run -d -p 80:3000 --name devops-app \
-             ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ secrets.AWS_REGION }}.amazonaws.com/asad/devops-cicd-app:latest
+      - name: Deploy and verify with SSM
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          IMAGE_URI: ${{ needs.build-and-publish.outputs.image }}
+        run: |
+          set -euo pipefail
+          test -n "$INSTANCE_ID"
+          test -n "$IMAGE_URI"
+
+          COMMANDS=$(jq -n --arg image "$IMAGE_URI" --arg region "$AWS_REGION" '[
+            "set -euo pipefail",
+            "IMAGE_URI=" + ($image | @sh),
+            "AWS_REGION=" + ($region | @sh),
+            "REGISTRY=$(printf \"%s\" \"$IMAGE_URI\" | cut -d/ -f1)",
+            "aws ecr get-login-password --region \"$AWS_REGION\" | docker login --username AWS --password-stdin \"$REGISTRY\"",
+            "PREVIOUS_IMAGE=$(docker inspect --format \"{{.Config.Image}}\" devops-app 2>/dev/null || true)",
+            "docker pull \"$IMAGE_URI\"",
+            "docker rm -f devops-app >/dev/null 2>&1 || true",
+            "docker run -d --restart unless-stopped --name devops-app -p 80:3000 \"$IMAGE_URI\"",
+            "HEALTHY=0; for i in $(seq 1 24); do if curl --fail --silent http://127.0.0.1/health >/dev/null; then HEALTHY=1; break; fi; sleep 5; done",
+            "if [ \"$HEALTHY\" -ne 1 ]; then docker logs --tail 100 devops-app || true; docker rm -f devops-app || true; if [ -n \"$PREVIOUS_IMAGE\" ]; then docker run -d --restart unless-stopped --name devops-app -p 80:3000 \"$PREVIOUS_IMAGE\"; fi; exit 1; fi",
+            "echo \"Deployment healthy: $IMAGE_URI\""
+          ]')
+          COMMAND_ID=$(aws ssm send-command             --instance-ids "$INSTANCE_ID"             --document-name AWS-RunShellScript             --comment "Deploy aws-cicd commit $GITHUB_SHA"             --parameters "$COMMANDS"             --query 'Command.CommandId'             --output text)
+
+          echo "SSM command: $COMMAND_ID"
+          for attempt in $(seq 1 60); do
+            STATUS=$(aws ssm get-command-invocation               --command-id "$COMMAND_ID"               --instance-id "$INSTANCE_ID"               --query 'Status' --output text 2>/dev/null || true)
+            case "$STATUS" in
+              Success) echo "Deployment succeeded"; exit 0 ;;
+              Failed|Cancelled|TimedOut) 
+                aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" || true
+                exit 1 ;;
+            esac
+            sleep 5
+          done
+          echo "Timed out waiting for SSM deployment"
+          exit 1
