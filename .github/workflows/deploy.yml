@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Scan filesystem
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -105,7 +105,7 @@ jobs:
         run: docker build --pull -t "${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${GITHUB_SHA}" .
 
       - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
           format: table
@@ -160,6 +160,7 @@ jobs:
             "if [ \"$HEALTHY\" -ne 1 ]; then docker logs --tail 100 devops-app || true; docker rm -f devops-app || true; if [ -n \"$PREVIOUS_IMAGE\" ]; then docker run -d --restart unless-stopped --name devops-app -p 80:3000 \"$PREVIOUS_IMAGE\"; fi; exit 1; fi",
             "echo \"Deployment healthy: $IMAGE_URI\""
           ]}')
+
           COMMAND_ID=$(aws ssm send-command             --instance-ids "$INSTANCE_ID"             --document-name AWS-RunShellScript             --comment "Deploy aws-cicd commit $GITHUB_SHA"             --parameters "$COMMANDS"             --query 'Command.CommandId'             --output text)
 
           echo "SSM command: $COMMAND_ID"
@@ -167,7 +168,7 @@ jobs:
             STATUS=$(aws ssm get-command-invocation               --command-id "$COMMAND_ID"               --instance-id "$INSTANCE_ID"               --query 'Status' --output text 2>/dev/null || true)
             case "$STATUS" in
               Success) echo "Deployment succeeded"; exit 0 ;;
-              Failed|Cancelled|TimedOut) 
+              Failed|Cancelled|TimedOut)
                 aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" || true
                 exit 1 ;;
             esac
