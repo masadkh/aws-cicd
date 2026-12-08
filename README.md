@@ -1,193 +1,170 @@
- AWS CI/CD DevOps Pipeline
+# AWS CI/CD DevOps Pipeline
 
-This project demonstrates a **complete CI/CD pipeline** using GitHub Actions, Docker, Terraform, and AWS.
-The pipeline automatically builds a Docker image, pushes it to AWS ECR, and deploys it to an EC2 instance created using Terraform.
+A portfolio demonstration of a secure, repeatable delivery workflow using GitHub Actions, Docker, Amazon ECR, Amazon EC2, Terraform, IAM OIDC federation and AWS Systems Manager.
 
----
+> This repository is a learning/demo reference. Review the cost, network exposure, IAM permissions and environment-specific settings before deploying it to an AWS account.
 
-Architecture
+## Architecture
 
-```
-Developer Push Code
-        │
-        ▼
-GitHub Repository
-        │
-        ▼
-GitHub Actions (CI/CD)
-   ├── Build Docker Image
-   ├── Push Image to AWS ECR
-   └── Deploy to EC2 via SSH
-        │
-        ▼
-AWS Infrastructure (Terraform)
-   ├── EC2 Instance
-   ├── Security Group
-   └── SSH Key Pair
-        │
-        ▼
-Docker Container Running Application
+```mermaid
+flowchart TD
+    Dev[Developer] --> PR[Pull request to main]
+    PR --> CI[GitHub Actions]
+    CI --> Tests[Node.js tests]
+    CI --> FS[Trivy filesystem scan]
+    Tests --> Build[Build Docker image]
+    FS --> Build
+    Build --> Scan[Trivy image scan]
+    Scan --> OIDC[GitHub OIDC federation]
+    OIDC --> ECR[Amazon ECR - immutable SHA tag]
+    OIDC --> SSM[AWS Systems Manager SendCommand]
+    SSM --> EC2[Amazon Linux 2023 EC2]
+    EC2 --> Pull[Pull image using EC2 instance role]
+    Pull --> Health[HTTP health verification]
+    Health --> App[Docker application on port 80]
+    Health --> Rollback[Restore previous image on failure]
 ```
 
----
+## Stack
 
-Technologies Used
+- Node.js 24 (built-in HTTP server; no third-party runtime packages)
+- Docker with non-root runtime user and container health check
+- GitHub Actions: tests, Trivy filesystem/image scans, build and publish
+- Amazon ECR with immutable tags and scan-on-push
+- Terraform-managed EC2, security group, IAM roles and GitHub OIDC trust
+- AWS Systems Manager for deployment; no inbound SSH rule or SSH private key
 
-* GitHub Actions (CI/CD)
-* Docker
-* Terraform
-* AWS EC2
-* AWS ECR
-* SSH Auto Deployment
+## Repository layout
 
----
-
- Project Structure
-
-```
-aws-cicd/
-│
+```text
+.
+├── .github/workflows/deploy.yml
 ├── app/
-│   └── application source code
-│
-├── Dockerfile
-│
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── server.js
+│   └── server.test.js
 ├── terraform/
 │   ├── main.tf
 │   ├── variables.tf
-│   ├── outputs.tf
-│   └── devops-key.pub
-│
-└── .github/
-    └── workflows/
-        └── deploy.yml
+│   └── outputs.tf
+├── .dockerignore
+├── .gitignore
+├── Dockerfile
+├── sonar-project.properties
+└── README.md
 ```
 
----
+## Run locally
 
- Docker
+Requirements: Node.js 24+ and Docker (optional).
 
-The application is containerized using Docker.
-
-Build image locally:
-
-```
-docker build -t devops-cicd .
+```bash
+cd app
+npm test
+npm start
 ```
 
-Run container:
+Open `http://localhost:3000/` and `http://localhost:3000/health`.
 
+Build and run the container:
+
+```bash
+docker build -t devops-cicd:local .
+docker run --rm -p 3000:3000 devops-cicd:local
 ```
-docker run -p 3000:3000 devops-cicd
-```
 
----
+## AWS prerequisites
 
- Terraform Infrastructure
+1. An AWS account and a VPC with a public subnet whose route table has a route to an internet gateway. The instance needs outbound access to Systems Manager and ECR endpoints (through internet/NAT or VPC endpoints).
+2. Terraform 1.6+ and AWS CLI configured locally with an administrative or appropriately scoped bootstrap identity.
+3. GitHub repository: `masadkh/aws-cicd`.
+4. Configure the GitHub repository variables after Terraform bootstrap:
+   - `AWS_REGION`: same region used by Terraform.
+   - `AWS_ACCOUNT_ID`: AWS account ID.
+   - `AWS_ROLE_ARN`: Terraform output `github_actions_role_arn`.
+   - `EC2_INSTANCE_ID`: Terraform output `ec2_instance_id`.
 
-Terraform automatically provisions AWS infrastructure.
+No long-lived AWS access key or SSH private key is required by the workflow. GitHub Actions exchanges its OIDC token for temporary AWS credentials. The EC2 instance role is scoped to pulling from this project's ECR repository and registering with Systems Manager.
 
-Resources created:
+## Terraform setup
 
-* EC2 Instance
-* Security Group
-* SSH Key Pair
+Copy and edit the example variables file:
 
-Run Terraform:
-
-```
+```bash
 cd terraform
+cp terraform.tfvars.example terraform.tfvars
+```
 
+Set your existing VPC and public subnet IDs. Review all values and costs before applying.
+
+```bash
+terraform fmt -check
 terraform init
-terraform plan
-terraform apply
+terraform validate
+terraform plan -out=tfplan
 ```
 
-Terraform will output the EC2 public IP.
+Review the plan carefully. Only apply in an AWS account/environment you control and have approved:
 
----
-
- CI/CD Pipeline
-
-The CI/CD pipeline is implemented using GitHub Actions.
-
-Pipeline workflow:
-
-```
-GitHub Push
-     │
-     ▼
-GitHub Actions
-     │
-     ├── Build Docker Image
-     ├── Push Image → AWS ECR
-     │
-     ▼
-Deploy to EC2
-     │
-     ▼
-Docker Container Restart
+```bash
+terraform apply tfplan
 ```
 
----
+Then configure the four GitHub Actions repository variables listed above. Keep `terraform.tfstate`, plan files and `terraform.tfvars` private; this repository's ignore rules exclude them.
 
- GitHub Secrets
+### Important infrastructure notes
 
-The following secrets must be configured in the repository:
+- The EC2 security group exposes HTTP/80 only. There is no SSH ingress. Use Systems Manager Session Manager for administration.
+- The EC2 role provides ECR pull and SSM managed-instance permissions.
+- The GitHub Actions role trusts the `main` branch for image publishing and the GitHub `production` environment for deployment. Configure environment protection rules and required reviewers in GitHub settings.
+- The workflow's IAM policy is generated by Terraform for the configured instance and region.
+- The default public HTTP CIDR is for a public demo. Restrict `allowed_http_cidrs` or put a load balancer/WAF in front for a real service.
+- Terraform currently uses local state. Configure a remote encrypted S3 backend with state locking before team or production use. Backend creation/migration is intentionally not automated here.
+- Select/pin a tested `ami_id` for controlled releases. Leaving it blank selects the latest matching Amazon Linux 2023 AMI at plan time.
+- Ensure the instance has outbound connectivity to AWS APIs and the ECR registry. For private subnets, add the required VPC endpoints/NAT.
 
-```
-AWS_ACCESS_KEY_ID
-AWS_SECRET_ACCESS_KEY
-AWS_REGION
-AWS_ACCOUNT_ID
-EC2_HOST
-EC2_SSH_KEY
-```
+## CI/CD behavior
 
----
+- Pull requests to `main`: run Node.js tests and Trivy filesystem scan.
+- Pushes to `main`: build and scan the image, publish an immutable `<commit-sha>` tag to ECR, then deploy through Systems Manager.
+- The deployment replaces the named container, waits for `/health`, and attempts to restore the previous image if health verification fails.
+- GitHub Actions concurrency prevents simultaneous deployments for this workflow ref.
+- The GitHub `production` environment can be configured with required reviewers to add a manual deployment approval gate.
 
- Deployment
+## Rollback
 
-After pushing code to the **main branch**, the pipeline automatically:
+The deployment command remembers the previous container image before replacement. If the new container fails its health check, it removes the failed container and starts the previous image again. Keep previous ECR image tags available; do not apply an aggressive lifecycle policy that deletes recent releases.
 
-1. Builds the Docker image
-2. Pushes the image to AWS ECR
-3. Connects to EC2 via SSH
-4. Pulls the latest Docker image
-5. Restarts the container
+For a manual rollback, rerun the workflow from the desired known-good commit after reviewing the source and image availability.
 
----
+## Security controls
 
- Application Access
+- No credentials or private keys are stored in source control.
+- GitHub OIDC federation; no static AWS access key secrets.
+- EC2 instance role for ECR pulls and SSM.
+- SSH ingress removed; IMDSv2 required.
+- Encrypted gp3 root volume.
+- Immutable ECR tags and image scanning on push.
+- Trivy filesystem and image scans fail the pipeline for unfixed HIGH/CRITICAL findings.
+- Container runs as the unprivileged `node` user.
+- `.gitignore` excludes Terraform state, plan files, local variable files, environment files and keys.
 
-After deployment, the application can be accessed using the EC2 public IP.
+## SonarQube
 
-Example:
+The repository includes `sonar-project.properties` as a starting point. Configure a SonarQube server and token in your own CI environment before enabling an authenticated scan. Never commit the token.
 
-```
-http://EC2_PUBLIC_IP
-```
+## Troubleshooting
 
----
+- **Instance is not a managed SSM node:** check the instance profile, SSM agent status, outbound HTTPS connectivity and Systems Manager registration.
+- **ECR pull denied:** verify the EC2 role's ECR read policy and region/account/repository.
+- **GitHub cannot assume its role:** check the OIDC provider, role ARN variable, repository name, branch subject condition and `id-token: write` permission.
+- **SSM command access denied:** review the GitHub role's instance/document resource ARNs and region.
+- **Health check fails:** inspect `docker logs devops-app`, port 80 access and EC2 security group rules.
+- **Terraform validation fails:** run `terraform fmt -recursive`, `terraform init` and `terraform validate`; check provider/network prerequisites.
 
- Future Improvements
+## Author
 
-Possible enhancements for this project:
+Muhammad Asad Khan — DevOps Engineer
 
-* Add Prometheus & Grafana monitoring
-* Implement Trivy container security scanning
-* Use Terraform remote state (S3 + DynamoDB)
-* Deploy application to Kubernetes (EKS)
-
----
-
-Author
-
-Muhammad Asad Khan
-DevOps Engineer
-
----
-
- If you like this project
-
-Give it a star on GitHub!
+Portfolio repository: https://github.com/masadkh/aws-cicd
